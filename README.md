@@ -4,9 +4,32 @@
 
 Mit dem Helper kannst du VapiCore unter Linux für dein Benutzerkonto installieren, aktualisieren, reparieren und entfernen.
 
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <sub>Deutsch</sub><br>
+      <a href="docs/screenshots/helper-de.png?raw=true" title="In Originalgröße öffnen"><img src="docs/screenshots/helper-de.png" width="100%" alt="Hauptmenü auf Deutsch"></a>
+    </td>
+    <td align="center" width="50%">
+      <sub>English</sub><br>
+      <a href="docs/screenshots/helper-en.png?raw=true" title="In Originalgröße öffnen"><img src="docs/screenshots/helper-en.png" width="100%" alt="Hauptmenü auf Englisch"></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <sub>Français</sub><br>
+      <a href="docs/screenshots/helper-fr.png?raw=true" title="In Originalgröße öffnen"><img src="docs/screenshots/helper-fr.png" width="100%" alt="Hauptmenü auf Französisch"></a>
+    </td>
+    <td align="center" width="50%">
+      <sub>Español</sub><br>
+      <a href="docs/screenshots/helper-es.png?raw=true" title="In Originalgröße öffnen"><img src="docs/screenshots/helper-es.png" width="100%" alt="Hauptmenü auf Spanisch"></a>
+    </td>
+  </tr>
+</table>
+
 ## Schnellstart
 
-1. Lade [**VapiCore-Flatpak-Helper.pyz**](https://github.com/xXSunfaceXx/VapiCore-Flatpak-Helper/releases) unter **Assets** herunter.
+1. Lade **VapiCore-Flatpak-Helper.pyz** von [GitHub](https://github.com/xXSunfaceXx/VapiCore-Flatpak-Helper/releases/latest/download/VapiCore-Flatpak-Helper.pyz) oder [GitLab](https://gitlab.com/xXSunfaceXx/vapicore-flatpak-helper/-/releases/permalink/latest/downloads/VapiCore-Flatpak-Helper.pyz) herunter.
 2. Öffne deinen Downloadordner im Dateimanager. Klicke mit der rechten Maustaste auf eine freie Stelle und wähle **Im Terminal öffnen**.
 3. Kopiere diesen Befehl ins Terminal und drücke **Enter**.
 
@@ -19,6 +42,8 @@ Der Helper startet direkt. Du brauchst Python ab 3.10, Flatpak und OpenSSL ab 3.
 ## Bedienung
 
 Klicke auf eine Zeile oder drücke die angezeigte Ziffer. Du kannst auch mit den Pfeiltasten und **Enter** wählen. **Esc** führt zurück, **0** beendet den Helper im Hauptmenü.
+
+Der Helper übernimmt deine Systemsprache. Ist sie nicht verfügbar, startet er auf Englisch. Mit jedem Klick auf **Sprache** direkt über **Beenden** wechselst du sofort zur nächsten Sprache in der Reihenfolge **German → English → Français → Español**. Die Auswahl gilt für diese Sitzung.
 
 Beende VapiCore vor einer Änderung auch im Infobereich. Der Helper zeigt dir vorab die Version und fragt nach deiner Bestätigung. **Abbrechen** ist vorausgewählt.
 
@@ -36,7 +61,10 @@ Beende VapiCore vor einer Änderung auch im Infobereich. Der Helper zeigt dir vo
 
 1. Lade das passende `.flatpak` aus den [VapiCore-Releases](https://github.com/xXSunfaceXx/VapiCore/releases) herunter. Behalte den Dateinamen bei.
 2. Kopiere den Dateipfad im Dateimanager. Wähle im Helper **Offline aus Flatpak Datei installieren**.
-3. Füge den Pfad mit **Strg+Umschalt+V** ein und drücke **Enter**. Prüfe Version und Aktion und bestätige.
+3. Drücke im Pfadfeld **Strg+V**, klicke mit der rechten Maustaste ins Feld oder wähle **Einfügen** daneben.
+4. Drücke **Enter**, prüfe Version und Aktion und bestätige.
+
+Der Helper liest die Zwischenablage erst beim Einfügen. Er übernimmt einen einzelnen lokalen Pfad oder eine Adresse mit `file://`. Wenn dein Terminal den Rechtsklick selbst abfängt oder der Zugriff auf die Zwischenablage fehlt, nutze die Einfügefunktion deines Terminals, meist **Strg+Umschalt+V**. Das gilt auch im einfachen Textmenü.
 
 Für **0.2.2 Beta** sind die signierten Prüfdaten im Helper enthalten. Für eine noch unbekannte Version legst du zusätzlich `VapiCore-update.json` aus demselben Release neben das Flatpak. Die benötigte [Flatpak-Laufzeit](https://docs.flatpak.org/en/latest/single-file-bundles.html) muss bereits installiert sein.
 
@@ -61,6 +89,7 @@ Hilfreich sind die Linux-Distribution, die Flatpak-Version und der Wortlaut der 
 <details>
 <summary>Weitere Startoptionen</summary>
 
+- `--version` zeigt die Version des Helpers.
 - `--light` verwendet helle Farben.
 - `--plain` öffnet das einfache Textmenü.
 - `--local PFAD` öffnet das Menü mit einer lokalen Datei oder einem Releaseordner.

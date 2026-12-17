@@ -14,7 +14,7 @@ TARGET = ROOT / "VapiCore-Flatpak-Helper.pyz"
 MAIN = b"""import sys
 
 if sys.version_info < (3, 10):
-    sys.exit("Der VapiCore Flatpak Helper braucht Python 3.10 oder neuer.")
+    sys.exit("VapiCore Flatpak Helper | Python >= 3.10")
 if not (sys.flags.isolated and sys.flags.no_site):
     import os
     os.execv(sys.executable, [sys.executable, "-IS", "--", *sys.argv])
@@ -64,7 +64,18 @@ def build(wheelhouse):
 
             add("__main__.py", MAIN)
             add("helper.py", (ROOT / "vapicore-flatpak-helper.py").read_bytes())
-            for name in ("textual_ui.py", "LICENSE", "requirements.txt", "README.md", "README.en.md"):
+            for name in (
+                "textual_ui.py",
+                "helper_i18n.py",
+                "path_paste.py",
+                "LICENSE",
+                "requirements.txt",
+                "README.md",
+                "README.en.md",
+            ):
+                add(name, (ROOT / name).read_bytes())
+            for lang in ("de", "en", "fr", "es"):
+                name = f"docs/screenshots/helper-{lang}.png"
                 add(name, (ROOT / name).read_bytes())
             for offer in sorted((ROOT / "releases").glob("*.json")):
                 add("releases/" + offer.name, offer.read_bytes())

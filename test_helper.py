@@ -11,11 +11,18 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from string import Formatter
 from unittest.mock import patch
 from urllib.request import Request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import helper_i18n as i18n
+import path_paste
 
 spec = importlib.util.spec_from_file_location(
     "helper", Path(__file__).with_name("vapicore-flatpak-helper.py")
@@ -674,6 +681,124 @@ class Interface(Offline):
         h.ui.error("Test")
         self.assertIn(f"{h.GH}/issues", self.out.getvalue())
         self.assertIn(f"{h.GL}/-/issues", self.out.getvalue())
+
+
+class Languages(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(i18n.set_language, "de")
+
+    def test_version_without_flatpak_or_network(self):
+        out = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["helper", "--version"]),
+            patch.object(h, "start_options", side_effect=AssertionError("unexpected Flatpak call")),
+            patch.object(h, "remote", side_effect=AssertionError("unexpected network call")),
+            redirect_stdout(out),
+            self.assertRaises(SystemExit) as result,
+        ):
+            h.main()
+        self.assertEqual(result.exception.code, 0)
+        self.assertEqual(out.getvalue().strip(), f"{h.TITLE} {h.HELPER_VERSION}")
+
+    def test_catalogue_and_parameters(self):
+        def fields(text):
+            return sorted(field for _, field, _, _ in Formatter().parse(text) if field)
+
+        for key, row in i18n.MESSAGES.items():
+            self.assertEqual(len(row), len(i18n.LANGUAGES), key)
+            for code, text in zip(i18n.LANGUAGES, row):
+                i18n.set_language(code)
+                self.assertTrue(text.strip(), key)
+                self.assertEqual(fields(text), fields(row[0]), key)
+                self.assertTrue(i18n.tr(key, **dict.fromkeys(fields(text), "example")))
+
+    def test_system_and_session(self):
+        for tag, code in (
+            ("de_CH.UTF-8", "de"),
+            ("es-MX", "es"),
+            ("fr_CA.UTF-8", "fr"),
+            ("C", "en"),
+            ("en_GB", "en"),
+            ("nb_NO", "en"),
+        ):
+            with patch.dict(os.environ, {"LANG": tag}, clear=True):
+                self.assertEqual(i18n.system_language(), code)
+        with patch.dict(
+            os.environ, {"LC_ALL": "es_ES", "LC_MESSAGES": "fr_FR", "LANG": "de_DE"}, clear=True
+        ):
+            self.assertEqual(i18n.system_language(), "es")
+        for code, word in zip(i18n.LANGUAGES, ("ja", "yes", "oui", "sí")):
+            i18n.set_language(code)
+            self.assertTrue(i18n.is_yes(word.upper()))
+            self.assertTrue(i18n.is_yes(word[0]))
+            for invalid in ("", "no", "n", "x", "0"):
+                self.assertFalse(i18n.is_yes(invalid))
+            for change in (
+                h.prepare_removal(OLD),
+                h.Change(None, BUNDLE, ()),
+                h.Change(OLD, BUNDLE, ()),
+                h.Change(NEW, BUNDLE, ()),
+            ):
+                self.assertIn("VapiCore", change.question)
+                self.assertTrue(change.action)
+                self.assertTrue(i18n.tr("done_" + change.operation, version=VERSION))
+
+    def test_plain_menu_language_does_not_repeat_update_check(self):
+        out = io.StringIO()
+        with (
+            patch.object(h, "start_options", return_value=(None, "GitHub", False)),
+            patch.object(h, "update_line", return_value=h.UpdateLine("unavailable")) as check,
+            patch.object(h, "perform") as perform,
+            patch("builtins.input", side_effect=["4", "4", "4", "4", "0"]),
+            redirect_stdout(out),
+        ):
+            h.menu(None)
+        check.assert_called_once()
+        perform.assert_not_called()
+        for name in i18n.NAMES:
+            self.assertIn(name, out.getvalue())
+        self.assertIn("Falló la búsqueda de actualizaciones", out.getvalue())
+        self.assertEqual(i18n.language_name(), "German")
+
+
+class Clipboard(unittest.TestCase):
+    def test_no_display_does_not_spawn_reader(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(path_paste, "read_text") as reader:
+            self.assertIsNone(path_paste.clipboard_text())
+            reader.assert_not_called()
+
+    def test_wayland_and_kde_fallback(self):
+        with (
+            patch.dict(os.environ, {"WAYLAND_DISPLAY": "test", "XDG_CURRENT_DESKTOP": "KDE"}, clear=True),
+            patch.object(path_paste.shutil, "which", side_effect=lambda name: name),
+            patch.object(
+                path_paste, "read_text", side_effect=[None, "file:///tmp/Caf%C3%A9.flatpak\n"]
+            ) as reader,
+        ):
+            raw = path_paste.clipboard_text()
+            self.assertEqual(h.parse_path(raw), Path("/tmp/Café.flatpak"))
+            self.assertEqual([call.args[0][0] for call in reader.call_args_list], ["wl-paste", "qdbus-qt6"])
+
+    def test_reader_failure_timeout_and_bounds(self):
+        for program, expected in (
+            ("print('test file.flatpak')", "test file.flatpak\n"),
+            ("import sys; sys.exit(1)", None),
+            ("print('x'*20000)", ""),
+            ("import time; time.sleep(10)", None),
+        ):
+            command = [sys.executable, "-IS", "-c", program]
+            budget = 0.1 if "sleep" in program else 2
+            self.assertEqual(path_paste.read_text(command, time.monotonic() + budget), expected)
+
+    def test_never_join_multiple_uris_or_truncate_clipboard(self):
+        for raw in (
+            "file:///tmp/a.flatpak\nfile:///tmp/b.flatpak",
+            "file:///tmp/new%0Aline.flatpak",
+            "file://remote/test.flatpak",
+            "file:///tmp/" + "%61" * 1500 + ".flatpak",
+        ):
+            with self.assertRaises(h.Problem):
+                h.parse_path(raw)
 
 
 if __name__ == "__main__":

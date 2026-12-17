@@ -30,6 +30,11 @@ from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
+if __name__ == "__main__" and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from helper_i18n import cycle_language, is_yes, language_name, set_language, system_language, tr
+
 APP = "xyz.vapicore.VapiCore"
 PROJECT = "xXSunfaceXx/VapiCore"
 GH = f"https://github.com/{PROJECT}"
@@ -43,8 +48,7 @@ PUBLIC_KEY = base64.b64decode("MCowBQYDK2VwAyEApdF7rYW2e+auzffOKWoJ7rWafNVp31HlU
 MIB = 1024 * 1024
 MAX_MANIFEST = 128 * 1024
 TITLE = "VapiCore Flatpak Helper"
-OFFLINE_TITLE = "Offline aus Flatpak Datei installieren"
-OFFLINE_PATH_HINT = "Pfad zur .flatpak-Datei einfügen"
+HELPER_VERSION = "0.0.1"
 
 
 class Problem(Exception):
@@ -121,20 +125,21 @@ def menu_items(installed, source, stable, offline=False):
         items.append((str(len(items) + 1), name, detail, command))
 
     if offline:
-        option(OFFLINE_TITLE, "offline")
+        option(tr("offline_install"), "offline")
     elif source:
-        option("Aktualisieren" if installed else "Installieren", "install")
+        option(tr("update") if installed else tr("install"), "install")
     else:
-        option("Lokales Paket prüfen", "install")
+        option(tr("check_local"), "install")
     if installed:
         if source or offline:
-            option("Reparieren", "repair", display(installed.version))
-        option("Deinstallieren", "remove")
+            option(tr("repair"), "repair", display(installed.version))
+        option(tr("remove"), "remove")
     if source:
-        channel = "Stabil" if stable else "inkl. Beta"
-        option("Quelle & Kanal", "settings", f"{source} · {channel}")
-        option(OFFLINE_TITLE, "offline")
-    items.append(("0", "Beenden", "", "quit"))
+        channel = tr("stable") if stable else tr("with_beta")
+        option(tr("source"), "settings", f"{source} · {channel}")
+        option(tr("offline_install"), "offline")
+    option(tr("language"), "language", language_name())
+    items.append(("0", tr("quit"), "", "quit"))
     return items
 
 
@@ -155,10 +160,26 @@ COLORS = {"accent": 2, "success": 5, "warning": 6, "danger": 7, "muted": 8}
 
 @dataclass(frozen=True)
 class UpdateLine:
-    label: str
-    versions: str = ""
+    status: str
+    latest: tuple[Bundle, ...] = ()
     color: str = "muted"
     offers: tuple[Bundle, ...] = ()
+
+    @property
+    def label(self):
+        return tr(self.status)
+
+    @property
+    def versions(self):
+        return " / ".join(release_label(bundle) for bundle in self.latest)
+
+
+def release_label(bundle):
+    if bundle.channel == "stable":
+        return bundle.version + " " + tr("stable")
+    if semver(bundle.version)[3]:
+        return bundle.version + " " + tr("beta")
+    return display(bundle.version)
 
 
 class Terminal:
@@ -191,8 +212,8 @@ class Terminal:
         print(self.paint("  " + message, 6), flush=True)
 
     def error(self, message):
-        print(self.paint("\n  Fehler · " + message, 7, True))
-        self.note("Problem melden")
+        print(self.paint("\n  " + tr("error") + " · " + message, 7, True))
+        self.note(tr("report"))
         for url in (f"{GH}/issues", f"{GL}/-/issues"):
             print(self.paint("  " + url, 2))
 
@@ -203,34 +224,36 @@ class Terminal:
         suffix = (" " * pad + self.paint(detail, 8)) if detail else ""
         print(f"  {label}  {self.paint(name, color)}{suffix}")
 
-    def choose(self, choices, prompt="Auswahl"):
+    def choose(self, choices):
         while True:
-            answer = input(self.paint("  › " + prompt + "  ", 3, True)).strip()
+            answer = input(self.paint("  › " + tr("choose") + "  ", 3, True)).strip()
             if answer in choices:
                 return answer
-            self.warn("Bitte gib eine der angezeigten Nummern ein.")
+            self.warn(tr("invalid_choice"))
 
     def confirm(self, message):
-        answer = input(self.paint("  › " + message + " [j/N] ", 6, True))
-        if answer.strip().lower() not in ("ja", "j"):
+        answer = input(self.paint("  › " + message + " " + tr("confirm_keys") + " ", 6, True))
+        if not is_yes(answer):
             raise Cancelled
 
     def header(self, cols, lines, installed, notice):
         ratio = cell_ratio()
-        size = min(14, lines - 12, int((cols - (52 if notice and notice.versions else 42)) / ratio))
+        size = min(14, lines - 13, int((cols - (52 if notice and notice.versions else 42)) / ratio))
         logo = logo_text(size, ratio) if size >= 6 else []
         header = [self.paint("VapiCore", 2, True) + self.paint(" Flatpak Helper", bold=True), ""]
         if installed:
-            label = "Benutzer"
+            label = tr("user")
             version = display(installed.version)
             space = max(6, cols - 24 - len(label) - round(max(0, size) * ratio))
             if len(version) > space:
                 version = version[: space - 1] + "…"
             header.append(
-                self.paint("Installiert  ", 8) + self.paint(version, 4, True) + self.paint(" · " + label, 8)
+                self.paint(tr("installed") + "  ", 8)
+                + self.paint(version, 4, True)
+                + self.paint(" · " + label, 8)
             )
         else:
-            header.append(self.paint("Nicht installiert", 8))
+            header.append(self.paint(tr("missing"), 8))
         if notice:
             header.append(
                 self.paint(notice.label, COLORS[notice.color], True)
@@ -260,10 +283,10 @@ class Terminal:
         for number, name, detail, action in menu_items(installed, source, stable, offline):
             options[number] = action
             if action == "offline" and len(name) + 6 >= cols:
-                name = "Offline installieren"
+                name = tr("offline_short")
             self.option(number, name, detail, min(49, span), COLORS[action_color(action)])
         if not source and not offline:
-            self.note("Quelle · Lokales Paket")
+            self.note(tr("local_source"))
         print()
         return options[self.choose(options)]
 
@@ -273,7 +296,7 @@ class Terminal:
         length = max(5, min(32, shutil.get_terminal_size().columns - 34))
         filled = count * length // size
         bar = self.paint("━" * filled, 3) + self.paint("─" * (length - filled), 9)
-        label = "Datei" if local else "Download"
+        label = tr("file") if local else tr("download")
         print(
             f"\r  {label}  {bar}  {100 * count // size:3}%  {count / MIB:.1f} MiB",
             flush=True,
@@ -285,7 +308,7 @@ ui = Terminal()
 
 
 def display(version):
-    return version.replace("-beta", " Beta") if version else "Version unbekannt"
+    return version.replace("-beta", " " + tr("beta")) if version else tr("unknown")
 
 
 def semver(value):
@@ -318,12 +341,12 @@ def parse_json(raw):
     try:
         return json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     except (ValueError, RecursionError):
-        raise Problem("Die Updateinformationen sind unlesbar.") from None
+        raise Problem(tr("bad_json")) from None
 
 
 def require(condition):
     if not condition:
-        raise Problem("Die Updateinformationen passen nicht zu VapiCore.")
+        raise Problem(tr("bad_update"))
 
 
 def timestamp(value, *, utc=False):
@@ -333,7 +356,7 @@ def timestamp(value, *, utc=False):
         require(stamp.tzinfo is not None)
         return stamp.timestamp()
     except (ValueError, OverflowError):
-        raise Problem("Ungültiges Datum in den Updateinformationen.") from None
+        raise Problem(tr("bad_date")) from None
 
 
 def decode(value):
@@ -341,7 +364,7 @@ def decode(value):
     try:
         data = base64.b64decode(value, validate=True)
     except ValueError:
-        raise Problem("Die Signatur oder die Updateinformationen sind beschädigt.") from None
+        raise Problem(tr("damaged")) from None
     require(base64.b64encode(data).decode("ascii") == value)
     return data
 
@@ -354,12 +377,12 @@ def verify_signature(raw):
     )
     require(type(envelope["schemaVersion"]) is int and envelope["schemaVersion"] == 1)
     if envelope["keyId"] != KEY_ID:
-        raise Problem("Unbekannter Signierschlüssel. Prüfe, ob es einen neueren Helper gibt.")
+        raise Problem(tr("unknown_key"))
     payload = decode(envelope["payload"])
     signature = decode(envelope["signature"])
     require(len(payload) <= 64 * 1024 and len(signature) == 64)
     if not shutil.which("openssl"):
-        raise Problem("Für die Signaturprüfung wird OpenSSL 3 benötigt.")
+        raise Problem(tr("openssl"))
     with tempfile.TemporaryDirectory(prefix="vapicore-signature-") as directory:
         folder = Path(directory)
         (folder / "key").write_bytes(PUBLIC_KEY)
@@ -387,7 +410,7 @@ def verify_signature(raw):
             timeout=10,
         )
         if result.returncode:
-            raise Problem("Signaturprüfung fehlgeschlagen. Prüfe die Quelle und deine OpenSSL-Version.")
+            raise Problem(tr("bad_signature"))
     return parse_json(payload)
 
 
@@ -405,11 +428,9 @@ class Bundle:
 def check_time(issued, expires):
     now = time.time()
     if issued > now + 300:
-        raise Problem("Das Update liegt in der Zukunft. Prüfe die Systemzeit.")
+        raise Problem(tr("future"))
     if now >= expires:
-        raise ExpiredOffer(
-            "Das Updateangebot ist abgelaufen. Prüfe die Uhrzeit und suche ein neues Angebot."
-        )
+        raise ExpiredOffer(tr("expired"))
 
 
 def verify_manifest(raw, expected, stable, arch):
@@ -485,7 +506,7 @@ class Redirects(urllib.request.HTTPRedirectHandler):
                 )
             if allowed:
                 return super().redirect_request(req, fp, code, msg, headers, newurl)
-        raise Problem("Unerwartete Weiterleitung. Der Download wurde gestoppt.")
+        raise Problem(tr("redirect"))
 
 
 @contextmanager
@@ -506,29 +527,25 @@ def remote(source, *, page=None, version=None, name=None, timeout=30):
     try:
         with opener.open(request, timeout=timeout) as response:
             if response.status != 200 or response.headers.get("Content-Encoding", "identity") != "identity":
-                raise Problem(f"Unerwartete Antwort von {source}.")
+                raise Problem(tr("unexpected", source=source))
             yield response
     except urllib.error.HTTPError as error:
         error.close()
         if error.code == 404:
-            raise Problem(
-                f"Die Veröffentlichung ist auf {source} nicht öffentlich verfügbar (404)."
-            ) from None
+            raise Problem(tr("not_public", source=source)) from None
         if error.code in (403, 429):
-            raise Problem(
-                f"{source} hat die Anfrage abgewiesen ({error.code}). Versuche es später erneut."
-            ) from None
-        raise Problem(f"{source} meldet HTTP {error.code}.") from None
+            raise Problem(tr("rejected", source=source, code=error.code)) from None
+        raise Problem(tr("http", source=source, code=error.code)) from None
     except ValueError:
-        raise Problem(f"Ungültige Antwort von {source}.") from None
+        raise Problem(tr("invalid_reply", source=source)) from None
     except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError):
-        raise Problem(f"Verbindung zu {source} fehlgeschlagen. Prüfe deinen Internetzugang.") from None
+        raise Problem(tr("no_connection", source=source)) from None
 
 
 def read_limited(stream, limit):
     raw = stream.read(limit + 1)
     if not raw or len(raw) > limit:
-        raise Problem("Die Updateinformationen sind leer oder zu groß.")
+        raise Problem(tr("bad_length"))
     return raw
 
 
@@ -558,7 +575,7 @@ def local_file(directory, name):
             require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode))
             yield stream
     except FileNotFoundError:
-        raise Problem(f"Im gewählten Ordner fehlt {name}.") from None
+        raise Problem(tr("file_missing", name=name)) from None
 
 
 def local_uri(text):
@@ -568,32 +585,41 @@ def local_uri(text):
             raise ValueError
         return urllib.parse.unquote(url.path, errors="strict")
     except ValueError:
-        raise Problem("Bitte gib einen lokalen Dateipfad an.") from None
+        raise Problem(tr("local_path")) from None
 
 
-def file_from_input(raw):
+def parse_path(raw):
     """Treat Konsole / Dolphin paste as one path, never as a shell command."""
     text = raw.strip()
+    # urlsplit removes embedded newlines. Reject these before decoding the URI.
+    if not text.isprintable() or len(text) > 4096:
+        raise Problem(tr("single_path"))
     if len(text) > 1 and text[0] == text[-1] and text[0] in ('"', "'"):
         text = text[1:-1]
     if text.startswith("file:"):
         text = local_uri(text)
     elif "://" in text:
-        raise Problem("Füge den lokalen Dateipfad ein. Ein Downloadlink reicht hier nicht.")
+        raise Problem(tr("download_link"))
     if not text or not text.isprintable() or len(text) > 4096:
-        raise Problem("Bitte füge genau einen Dateipfad ein.")
+        raise Problem(tr("single_path"))
     if text.startswith("~/"):
         text = os.path.expanduser(text)
     path = Path(text)
     if path.suffix.lower() != ".flatpak":
-        raise Problem("Wähle die heruntergeladene .flatpak-Datei von VapiCore.")
+        raise Problem(tr("choose_file"))
+    return path
+
+
+def file_from_input(raw):
+    path = parse_path(raw)
+    text = str(path)
     try:
         if "\\ " in text and not path.exists():
             path = Path(text.replace("\\ ", " "))
         if not stat.S_ISREG(path.lstat().st_mode):
-            raise Problem("Bitte wähle die Datei selbst, keine Verknüpfung.")
+            raise Problem(tr("no_link"))
     except OSError:
-        raise Problem("Datei nicht gefunden oder nicht lesbar. Prüfe den Pfad.") from None
+        raise Problem(tr("file_not_found")) from None
     return path.absolute()
 
 
@@ -612,7 +638,7 @@ def package_version(name, arch):
     if not match or not semver(match[1]):
         return None
     if match[2] != arch:
-        raise Problem("Das Flatpak passt nicht zur Architektur dieses Rechners.")
+        raise Problem(tr("wrong_arch"))
     return match[1]
 
 
@@ -630,11 +656,10 @@ def adjacent_offer(folder, version, arch, stable):
     with local_file(folder, MANIFEST) as stream:
         bundle = verify_manifest(read_limited(stream, MAX_MANIFEST), None, stable, arch)
     if not bundle:
-        raise Problem("Im Ordner gibt es kein passendes Flatpak für diesen Rechner.")
+        raise Problem(tr("no_package"))
     if version and bundle.version != version:
         raise Problem(
-            f"{MANIFEST} gehört zu {display(bundle.version)}. "
-            f"Lege die Prüfdaten für {display(version)} neben die Flatpak-Datei."
+            tr("wrong_offer", manifest=MANIFEST, other=display(bundle.version), version=display(version))
         )
     return bundle
 
@@ -653,15 +678,10 @@ def local_offer(location, arch, stable=False, offers=()):
         bundle = None
     if bundle is None:
         if not sidecar.exists():
-            raise Problem(
-                f"Die Prüfdaten fehlen. Verwende den ursprünglichen Dateinamen oder lege "
-                f"{MANIFEST} aus demselben Release neben die Datei."
-            )
+            raise Problem(tr("no_proof", manifest=MANIFEST))
         bundle = adjacent_offer(location.parent, version, arch, stable)
     if location.lstat().st_size != bundle.size:
-        raise Problem(
-            f"Die Dateigröße stimmt für VapiCore {display(bundle.version)} nicht. Prüfe den Download."
-        )
+        raise Problem(tr("wrong_size", version=display(bundle.version)))
     return bundle
 
 
@@ -670,7 +690,7 @@ def release_versions(source, deadline, timeout):
     complete = True
     for page in range(1, 6):
         if time.monotonic() >= deadline:
-            raise Problem("Die Updatesuche hat zu lange gedauert.")
+            raise Problem(tr("search_timeout"))
         with remote(source, page=page, timeout=timeout) as response:
             entries = parse_json(read_limited(response, 2 * MIB))
         versions.update(release_tags(entries, source, False))
@@ -696,10 +716,10 @@ def available_bundles(source, arch, current=None, *, stable_only=False, overview
     if stable_only:
         versions = [item for item in versions if item[1]]
     if not complete and (not versions or (current and semver(versions[0][0]) <= semver(current))):
-        raise Problem("Die Versionsliste ist unvollständig. Bitte prüfe die Downloads im Projekt.")
+        raise Problem(tr("incomplete_list"))
     if not versions:
-        hint = " Wähle bei Bedarf auch Beta-Versionen." if stable_only else ""
-        raise Problem(f"Auf {source} ist noch keine passende Version veröffentlicht." + hint)
+        hint = " " + tr("try_beta") if stable_only else ""
+        raise Problem(tr("no_version", source=source) + hint)
     found = set()
     attempts = {True: 0, False: 0}
     for version, stable in versions:
@@ -708,26 +728,26 @@ def available_bundles(source, arch, current=None, *, stable_only=False, overview
         if stable in found or attempts[stable] >= 5:
             continue
         if time.monotonic() >= deadline:
-            raise Problem("Die Updatesuche hat zu lange gedauert.")
+            raise Problem(tr("search_timeout"))
         attempts[stable] += 1
         bundle = release_bundle(source, version, stable, arch, timeout)
         if bundle:
             found.add(stable)
             yield bundle
     if not found and any(attempts.values()):
-        raise Problem("Die geprüften Versionen enthalten kein passendes Linux-Flatpak.")
+        raise Problem(tr("no_flatpak"))
 
 
 def find_bundle(source, stable, directory, arch, current=None, offers=()):
     if directory is not None:
         return local_offer(directory, arch, stable, offers)
-    ui.note(f"Suche auf {source} nach einer passenden Version …")
+    ui.note(tr("search_source", source=source))
     return next(available_bundles(source, arch, current, stable_only=stable), None)
 
 
 def update_line(installed, source, directory):
     if not source and directory is None:
-        return UpdateLine("Offline")
+        return UpdateLine("offline")
     current = installed.version if installed else None
     try:
         arch = architecture()
@@ -736,31 +756,22 @@ def update_line(installed, source, directory):
         else:
             bundles = tuple(available_bundles(source, arch, current, overview=True))
     except (Problem, OSError, subprocess.TimeoutExpired):
-        return UpdateLine("Updateprüfung nicht möglich", color="warning")
+        return UpdateLine("unavailable", color="warning")
     return describe_updates(installed, bundles)
 
 
 def describe_updates(installed, bundles):
     current = installed.version if installed else None
-    latest = []
-    for bundle in sorted(bundles, key=lambda item: item.channel != "stable"):
-        if current and semver(bundle.version) <= semver(current):
-            continue
-        if bundle.channel == "stable":
-            latest.append(bundle.version + " Stabil")
-        elif semver(bundle.version)[3]:
-            latest.append(bundle.version + " Beta")
-        else:
-            latest.append(display(bundle.version))
+    latest = tuple(
+        bundle
+        for bundle in sorted(bundles, key=lambda item: item.channel != "stable")
+        if not current or semver(bundle.version) > semver(current)
+    )
     if installed and not current:
-        return UpdateLine(
-            "Verfügbar" if latest else "Version unbekannt", " / ".join(latest), "warning", bundles
-        )
+        return UpdateLine("available" if latest else "unknown", latest, "warning", bundles)
     if latest:
-        return UpdateLine(
-            "Update verfügbar" if current else "Verfügbar", " / ".join(latest), "success", bundles
-        )
-    return UpdateLine("Kein Update verfügbar", color="success", offers=bundles)
+        return UpdateLine("new_update" if current else "available", latest, "success", bundles)
+    return UpdateLine("up_to_date", color="success", offers=bundles)
 
 
 @contextmanager
@@ -769,7 +780,7 @@ def checked_file(bundle, source, directory):
     with tempfile.TemporaryDirectory(prefix="vapicore-flatpak-") as temp:
         path = Path(temp) / bundle.name
         if shutil.disk_usage(temp).free < bundle.size:
-            raise Problem("Im temporären Ordner ist zu wenig Speicherplatz frei.")
+            raise Problem(tr("disk_full"))
         digest = hashlib.sha256()
         count = 0
         local = directory is not None
@@ -778,27 +789,27 @@ def checked_file(bundle, source, directory):
             origin = local_file(selected.parent, selected.name)
         else:
             origin = remote(source, version=bundle.version, name=bundle.name)
-        ui.note("Prüfe das Flatpak …" if local else f"Lade das Flatpak von {source} …")
+        ui.note(tr("verify") if local else tr("downloading", source=source))
         last_update = 0.0
         deadline = time.monotonic() + 1800
         with origin as stream, path.open("xb") as target:
             while chunk := stream.read(min(256 * 1024, bundle.size + 1 - count)):
                 if time.monotonic() >= deadline:
-                    raise Problem("Der Download hat zu lange gedauert.")
+                    raise Problem(tr("download_timeout"))
                 count += len(chunk)
                 if count > bundle.size:
-                    raise Problem("Die Datei ist größer als angegeben.")
+                    raise Problem(tr("too_large"))
                 target.write(chunk)
                 digest.update(chunk)
                 if count == bundle.size or time.monotonic() - last_update > 0.08:
                     ui.progress(count, bundle.size, local)
                     last_update = time.monotonic()
         if count != bundle.size:
-            raise Problem("Die Datei ist unvollständig.")
+            raise Problem(tr("incomplete"))
         if digest.hexdigest() != bundle.digest:
-            raise Problem("Die SHA-256-Prüfsumme stimmt nicht. Das Paket wird verworfen.")
+            raise Problem(tr("checksum"))
         check_time(bundle.issued, bundle.expires)
-        ui.note("Signatur, Dateigröße und SHA-256 stimmen.")
+        ui.note(tr("verified"))
         yield path
 
 
@@ -812,7 +823,7 @@ def flatpak_output(*args):
         errors="replace",
     )
     if result.returncode:
-        raise Problem("Flatpak konnte den Installationsstatus nicht ermitteln.")
+        raise Problem(tr("status_unknown"))
     return result.stdout.strip()
 
 
@@ -829,11 +840,11 @@ def installation():
     if not matches:
         return None
     if len(matches) != 1 or not re.fullmatch(r"[a-z0-9._]+/[a-zA-Z0-9._-]+", matches[0][0][len(APP) + 1 :]):
-        raise Problem("Mehrere VapiCore-Installationen im Benutzerkonto. Prüfe den Flatpak-Zweig.")
+        raise Problem(tr("multiple"))
     ref, *fields = matches[0]
     location = Path(flatpak_output("info", "--user", "--show-location", "app/" + ref))
     if not location.is_absolute():
-        raise Problem("Flatpak hat keinen Installationsort gemeldet.")
+        raise Problem(tr("no_location"))
     version = fields[0] if fields and semver(fields[0]) else None
     # Single-file bundles can lack an AppStream version. Read their build stamp.
     resources = location / "files" / "lib" / APP / "resources"
@@ -863,7 +874,7 @@ def installation():
 
 def app_closed():
     if APP in flatpak_output("ps", "--columns=application").splitlines():
-        ui.warn("VapiCore läuft noch. Beende die App vollständig, auch im Infobereich.")
+        ui.warn(tr("running"))
         raise Cancelled
 
 
@@ -879,22 +890,20 @@ def flatpak_change(command, *args):
     if result.returncode and "--no-pull" in args and result.stdout:
         runtime = re.search(r"org\.[A-Za-z0-9._]+/[a-zA-Z0-9_]+/[a-zA-Z0-9._-]+", result.stdout)
         if runtime and any(word in result.stdout.lower() for word in ("runtime", "laufzeit")):
-            raise Problem(
-                f"Die Flatpak-Laufzeit {runtime[0]} fehlt. Installiere sie zuerst mit Internetzugang."
-            )
+            raise Problem(tr("runtime", runtime=runtime[0]))
     if result.stdout and result.returncode:
         for line in result.stdout.splitlines()[-4:]:
             ui.note("".join(c for c in line if c.isprintable())[:240])
     if result.returncode in (-2, 130):
         raise Cancelled
     if result.returncode:
-        raise Problem(f"Flatpak konnte den Vorgang nicht abschließen (Code {result.returncode}).")
+        raise Problem(tr("flatpak_error", code=result.returncode))
 
 
 def architecture():
     arch = {"x86_64": "x64", "aarch64": "arm64"}.get(platform.machine())
     if not arch:
-        raise Problem("Für die Architektur dieses Rechners ist kein Flatpak vorgesehen.")
+        raise Problem(tr("unsupported"))
     return arch
 
 
@@ -911,63 +920,62 @@ class Change:
         return bool(self.previous and self.bundle and self.previous.version == self.bundle.version)
 
     @property
-    def action(self):
+    def operation(self):
         if not self.bundle:
-            return "Deinstallieren"
+            return "remove"
         if self.repair:
-            return "Reparieren"
-        return "Aktualisieren" if self.previous else "Installieren"
+            return "repair"
+        return "update" if self.previous else "install"
+
+    @property
+    def action(self):
+        return tr(self.operation)
 
     @property
     def question(self):
-        return f"VapiCore {self.action.lower()}?"
+        return tr("ask_" + self.operation)
 
 
 def prepare_install(installed, source, stable, directory, offers=(), *, repair=False):
     if installed and not installed.version:
-        raise Problem(
-            "Die installierte Version ist unlesbar. Eine sichere Reparatur oder Aktualisierung ist nicht möglich. "
-            "Du kannst VapiCore deinstallieren und neu installieren. Deine Daten bleiben erhalten."
-        )
+        raise Problem(tr("unreadable"))
     if installed and installed.ref != f"{APP}/{platform.machine()}/master":
-        raise Problem("Die vorhandene Installation gehört zu einem anderen Flatpak-Zweig.")
+        raise Problem(tr("wrong_branch"))
     current = installed.version if installed else None
     if repair and not current:
-        raise Problem("VapiCore ist für dieses Benutzerkonto nicht installiert.")
+        raise Problem(tr("no_install"))
     app_closed()
     arch = architecture()
     if repair and directory is None:
         if not source:
-            raise Problem("Wähle die Flatpak-Datei der installierten Version.")
-        ui.note(f"Suche VapiCore {display(current)} auf {source} …")
+            raise Problem(tr("choose_current"))
+        ui.note(tr("search_version", version=display(current), source=source))
         try:
             bundle = release_bundle(source, current, False, arch)
         except Problem as error:
-            raise Problem(f"{error} Für die Reparatur kannst du auch „{OFFLINE_TITLE}“ wählen.") from None
+            raise Problem(str(error) + " " + tr("repair_hint", action=tr("offline_install"))) from None
     else:
         bundle = find_bundle(source, stable, directory, arch, current, offers)
     if repair and (not bundle or bundle.version != current):
-        raise Problem(f"Zur Reparatur brauchst du das Flatpak für VapiCore {display(current)}.")
+        raise Problem(tr("repair_version", version=display(current)))
     if not bundle:
-        ui.good(f"Keine neuere Version auf {source} gefunden. Viel Spaß beim Mischen!")
+        ui.good(tr("no_newer", source=source))
         return
     if current and current != bundle.version:
         if semver(bundle.version) < semver(current):
-            ui.warn("Deine installierte Version ist neuer. Sie bleibt erhalten.")
+            ui.warn(tr("keep_newer"))
             return
         if semver(bundle.version) == semver(current):
-            raise Problem("Für die Reparatur muss auch die Buildkennung übereinstimmen.")
-    lines = [f"{display(bundle.version)} · Benutzer · {bundle.size / MIB:.1f} MiB"]
+            raise Problem(tr("wrong_build"))
+    lines = [f"{display(bundle.version)} · {tr('user')} · {bundle.size / MIB:.1f} MiB"]
     if current == bundle.version:
-        lines.append(
-            "Die gleiche Version wird neu installiert. Datenbanken und Einstellungen bleiben erhalten."
-        )
+        lines.append(tr("reinstall"))
     else:
-        lines.append("VapiCore kann auf deinen persönlichen Ordner und Geräte zugreifen.")
+        lines.append(tr("access"))
     if directory is not None:
-        lines.append("Offline · Die benötigte Flatpak-Laufzeit muss bereits installiert sein.")
+        lines.append(tr("runtime_offline"))
     else:
-        lines.append(f"Download von {source} · Flatpak kann benötigte Laufzeitpakete nachladen.")
+        lines.append(tr("runtime_online", source=source))
     return Change(installed, bundle, tuple(lines), source, directory)
 
 
@@ -975,14 +983,14 @@ def prepare_removal(installed):
     return Change(
         installed,
         None,
-        (f"{display(installed.version)} · Benutzer", "Datenbanken und Einstellungen bleiben erhalten."),
+        (display(installed.version) + " · " + tr("user"), tr("keep_data")),
     )
 
 
 def apply(change, path=None):
     previous, bundle = change.previous, change.bundle
     if installation() != previous:
-        raise Problem("Die Installation hat sich inzwischen geändert. Bitte wähle sie erneut.")
+        raise Problem(tr("changed"))
     app_closed()
     if bundle:
         check_time(bundle.issued, bundle.expires)
@@ -992,10 +1000,10 @@ def apply(change, path=None):
             args.extend(["--no-pull", "--no-related"])
         elif change.repair:
             args.append("--no-related")
-        ui.note("Flatpak repariert VapiCore …" if change.repair else "Flatpak richtet VapiCore ein …")
+        ui.note(tr("repairing") if change.repair else tr("installing"))
         flatpak_change("install", *args, "--bundle", str(path))
     else:
-        ui.note("Flatpak entfernt VapiCore …")
+        ui.note(tr("removing"))
         flatpak_change("uninstall", "--app", "--no-related", "app/" + previous.ref)
     actual = installation()
     if actual == previous and not change.repair:
@@ -1006,13 +1014,12 @@ def apply(change, path=None):
             or actual.version != bundle.version
             or actual.ref != f"{APP}/{platform.machine()}/master"
         ):
-            raise Problem("Die erwartete Version konnte nach der Installation nicht bestätigt werden.")
-        action = "repariert" if change.repair else "aktualisiert" if previous else "installiert"
-        ui.good(f"VapiCore {display(bundle.version)} erfolgreich {action}. Viel Spaß beim Mischen!")
+            raise Problem(tr("unconfirmed"))
+        ui.good(tr("done_" + change.operation, version=display(bundle.version)))
     elif actual:
-        raise Problem("VapiCore ist weiterhin installiert.")
+        raise Problem(tr("still_installed"))
     else:
-        ui.good("VapiCore wurde entfernt. Deine Daten bleiben erhalten.")
+        ui.good(tr("done_remove"))
 
 
 def execute_change(change):
@@ -1033,11 +1040,11 @@ def ask_change(change):
 
 
 def settings(source, stable):
-    ui.note("Downloadquelle")
+    ui.note(tr("download_source"))
     for number, provider in enumerate(APIS, 1):
         ui.option(number, provider, "✓" if provider == source else "", color=COLORS[action_color(provider)])
-    ui.option(3, "Beta-Versionen einbeziehen" if stable else "Nur stabile Versionen", color=6)
-    ui.option(0, "Zurück", color=8)
+    ui.option(3, tr("enable_beta") if stable else tr("stable_only"), color=6)
+    ui.option(0, tr("back"), color=8)
     choice = ui.choose({"0", "1", "2", "3"})
     if choice == "3":
         stable = not stable
@@ -1052,14 +1059,14 @@ def perform(choice, installed, source, stable, directory, offers=()):
             ask_change(prepare_removal(installed))
             return
         if choice == "offline" or (choice == "repair" and not source):
-            raw = input(ui.paint("  " + OFFLINE_PATH_HINT + "  ", 6, True))
+            raw = input(ui.paint("  " + tr("path_hint") + "  ", 6, True))
             if not raw.strip():
                 return
             directory = file_from_input(raw)
             source, stable = None, False
         ask_change(prepare_install(installed, source, stable, directory, offers, repair=choice == "repair"))
     except Cancelled:
-        ui.warn("Abgebrochen.")
+        ui.warn(tr("cancelled"))
     except Problem as error:
         if not sys.stdin.isatty():
             raise
@@ -1068,9 +1075,9 @@ def perform(choice, installed, source, stable, directory, offers=()):
 
 def start_options(directory):
     if os.geteuid() == 0:
-        raise Problem("Starte den Helper in deinem Benutzerkonto ohne sudo.")
+        raise Problem(tr("no_sudo"))
     if not shutil.which("flatpak"):
-        raise Problem("Flatpak fehlt. Installiere es über die Softwareverwaltung deiner Distribution.")
+        raise Problem(tr("missing_flatpak"))
     source = None if directory else "GitHub"
     installed = installation()
     stable = bool(source and installed and installed.version and semver(installed.version)[3])
@@ -1086,6 +1093,9 @@ def menu(directory, offline=False):
         choice = ui.menu(installed, source, stable, notice, offline)
         if choice == "quit":
             return
+        if choice == "language":
+            cycle_language()
+            continue
         if choice == "settings":
             before = source
             source, stable = settings(source, stable)
@@ -1095,7 +1105,7 @@ def menu(directory, offline=False):
         perform(choice, installed, source, stable, directory, notice.offers)
         if not sys.stdin.isatty():
             return
-        input(ui.paint("\n  Eingabetaste für das Menü ", 8))
+        input(ui.paint("\n  " + tr("return_menu") + " ", 8))
         refreshed = installation()
         if installed != refreshed:
             installed = refreshed
@@ -1107,17 +1117,19 @@ def menu(directory, offline=False):
 
 
 def main(interface=None):
+    set_language(system_language())
     parser = argparse.ArgumentParser(description=TITLE, add_help=False)
-    parser.add_argument("-h", "--help", action="help", help="Hilfe anzeigen")
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--offline", action="store_true", help="Ohne Onlineprüfung starten")
-    group.add_argument(
-        "--local", metavar="PFAD", type=Path, help="Menü mit lokaler Datei oder Releaseordner öffnen"
+    parser.add_argument("-h", "--help", action="help", help=tr("help"))
+    parser.add_argument(
+        "--version", action="version", version=f"{TITLE} {HELPER_VERSION}", help=tr("help_version")
     )
-    group.add_argument("--check", metavar="PFAD", type=Path, help="Lokales Paket prüfen und beenden")
-    parser.add_argument("--light", action="store_true", help="Farben für helle Terminals")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--offline", action="store_true", help=tr("help_offline"))
+    group.add_argument("--local", metavar=tr("path"), type=Path, help=tr("help_local"))
+    group.add_argument("--check", metavar=tr("path"), type=Path, help=tr("help_check"))
+    parser.add_argument("--light", action="store_true", help=tr("help_light"))
     if interface is not None:
-        parser.add_argument("--plain", action="store_true", help="Einfaches Textmenü verwenden")
+        parser.add_argument("--plain", action="store_true", help=tr("help_plain"))
     args = parser.parse_args()
     global ui
     ui = Terminal(args.light)
@@ -1125,7 +1137,7 @@ def main(interface=None):
         if args.check:
             bundle = find_bundle(None, False, args.check, architecture())
             with checked_file(bundle, None, args.check):
-                ui.good(f"VapiCore {display(bundle.version)} geprüft. Keine Installation ausgeführt.")
+                ui.good(tr("check_done", version=display(bundle.version)))
         elif interface and not args.plain and ui.tty and sys.stdin.isatty() and ui.color:
             return interface(args.local, ui.light, args.offline)
         else:
@@ -1133,14 +1145,14 @@ def main(interface=None):
         return 0
     except (KeyboardInterrupt, EOFError):
         print()
-        ui.warn("Abgebrochen.")
+        ui.warn(tr("cancelled"))
         return 130
     except Problem as error:
         ui.error(str(error))
     except subprocess.TimeoutExpired:
-        ui.error("Das System hat nicht rechtzeitig geantwortet.")
+        ui.error(tr("timeout"))
     except OSError as error:
-        ui.error(f"Systemfehler · {error.strerror or 'Vorgang fehlgeschlagen'}")
+        ui.error(tr("system_error") + " · " + (error.strerror or tr("failed")))
     return 1
 
 
